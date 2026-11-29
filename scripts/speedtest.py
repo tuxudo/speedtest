@@ -18,10 +18,61 @@ from munkilib.purl import Purl
 from Foundation import NSHTTPURLResponse
 from munkilib import osutils
 
+def check_networkquality_m_option_support():
+    """Check if the -M option is supported by networkQuality on this macOS version"""
+    try:
+        # Test if -M option is supported by checking help output
+        help_output = bashCommand(['/usr/bin/networkQuality', '-h'])
+        if help_output and b'-M' in help_output:
+            debug_msg("networkQuality -M option is supported on this macOS version")
+            return True
+        else:
+            debug_msg("networkQuality -M option is not supported on this macOS version")
+            return False
+    except Exception as e:
+        debug_msg(f"Error checking networkQuality -M option support: {e}")
+        return False
+
 def get_networkquality():
 
     speedtest = {'start_time':str(int(time.time()))}
-    output = json.loads(bashCommand(['/usr/bin/networkQuality', '-s', '-c']))
+    
+    # Check if max test time is configured
+    max_test_time = get_pref_value('speedtest_max_test_time', 'MunkiReport')
+    
+    # Build networkQuality command with optional max test time
+    cmd = ['/usr/bin/networkQuality', '-s', '-c']
+    if max_test_time is not None and str(max_test_time).isdigit():
+        # Check if -M option is supported by testing help output
+        if check_networkquality_m_option_support():
+            cmd.extend(['-M', str(max_test_time)])
+            debug_msg(f"Using max test time: {max_test_time} seconds")
+        else:
+            debug_msg(f"Max test time configured ({max_test_time}s) but -M option not supported on this macOS version")
+    else:
+        debug_msg("No max test time configured")
+    
+    # Execute command and handle potential failures
+    debug_msg(f"Executing command: {' '.join(cmd)}")
+    cmd_output = bashCommand(cmd)
+    
+    # Check if command returned empty output (timeout or failure)
+    if not cmd_output or cmd_output.strip() == b'':
+        debug_msg("networkQuality command returned empty output - possible timeout or failure")
+        # Return empty result structure
+        speedtest['end_time'] = str(int(time.time()))
+        speedtest['latest'] = 1
+        return speedtest
+    
+    try:
+        output = json.loads(cmd_output)
+    except json.JSONDecodeError as e:
+        debug_msg(f"JSON decode error: {e}")
+        debug_msg(f"Command output: {cmd_output}")
+        # Return empty result structure
+        speedtest['end_time'] = str(int(time.time()))
+        speedtest['latest'] = 1
+        return speedtest
 
     if 'base_rtt' in output:
         speedtest['base_rtt'] = int(output['base_rtt'])
@@ -297,26 +348,45 @@ class XmlDictConfig(dict):
             else:
                 self.update({element.tag: element.text})
 
-
 def main():
     '''Main'''
 
     # Check if getting speedtest module is enabled, by default it is disabled
     speedtest_enabled = str(get_pref_value('speedtest_enabled', 'MunkiReport'))
-    if speedtest_enabled == "False":
-        print('Error: The speedtest module is disabled')
+    if speedtest_enabled == "False" or speedtest_enabled == "":
+        # Create empty plist if speedtest is disabled
+        cachedir = '%s/cache' % os.path.dirname(os.path.realpath(__file__))
+        output_plist = os.path.join(cachedir, 'speedtest.plist')
+        try:
+            with open(output_plist, 'wb') as fp:
+                plistlib.dump([], fp, fmt=plistlib.FMT_XML)
+        except Exception:
+            pass
         exit(0)
 
     # Check OS version and skip if too old, needs at least macOS Monterey
     if os.path.isfile('/usr/bin/networkQuality') == False:
-        print('Skipping Speedtest check, OS does not have networkQuality')
+        # Create empty plist if networkQuality is not available
+        cachedir = '%s/cache' % os.path.dirname(os.path.realpath(__file__))
+        output_plist = os.path.join(cachedir, 'speedtest.plist')
+        try:
+            with open(output_plist, 'wb') as fp:
+                plistlib.dump([], fp, fmt=plistlib.FMT_XML)
+        except Exception:
+            pass
         exit(0)
 
     # Make sure we have the networkinfo cache file from the Network module
     cachedir = '%s/cache' % os.path.dirname(os.path.realpath(__file__))
     network_plist = os.path.join(cachedir, 'networkinfo.plist')
     if os.path.isfile(network_plist) == False:
-        print('Error: The speedtest module requires the network module')
+        # Create empty plist if network module cache is missing
+        output_plist = os.path.join(cachedir, 'speedtest.plist')
+        try:
+            with open(output_plist, 'wb') as fp:
+                plistlib.dump([], fp, fmt=plistlib.FMT_XML)
+        except Exception:
+            pass
         exit(0)
 
     output_plist = os.path.join(cachedir, 'speedtest.plist')
@@ -326,15 +396,32 @@ def main():
     other_pid = osutils.pythonScriptRunning(myname)
     if other_pid:
         # Another instance of this script is running, so we should quit
+        # But create empty plist to prevent warnings
         print('Another instance of %s is running as pid %s, exiting.'% (myname, other_pid))
+        try:
+            with open(output_plist, 'wb') as fp:
+                plistlib.dump([], fp, fmt=plistlib.FMT_XML)
+        except Exception:
+            pass
         exit(0)
 
     # Check how many results we have in the cache file
-    if os.path.isfile(output_plist):
+    cache_file_exists = os.path.isfile(output_plist)
+    speedtest_cache = []
+    has_valid_cache = False
+    
+    if cache_file_exists:
         with open(output_plist, 'rb') as infile:
             speedtest_cache = plistlib.load(infile)
             infile.close()
+        # Check if cache has valid content
+        if speedtest_cache and len(speedtest_cache) > 0:
+            has_valid_cache = True
+        else:
+            debug_msg("Cache file exists but is empty, treating as first run")
 
+    # Only process existing cache if it has valid content
+    if has_valid_cache:
         result = speedtest_cache
 
         # Set initial speedtest run state
@@ -344,13 +431,14 @@ def main():
         if os.path.isfile('/Users/Shared/.com.github.munkireport.speedtest'):
             print('Running speedtest because of override')
             run_speedtest_override = 1
-            try:
-                os.remove("/Users/Shared/.com.github.munkireport.speedtest")
-            except OSError:
-                run_speedtest_override = 0
         else:
             run_speedtest_override = 0 # Set this to 1 for testing
 
+        # Always try to remove the override file
+        try:
+            os.remove("/Users/Shared/.com.github.munkireport.speedtest")
+        except OSError:
+            pass
 
         # Get network module's cache data
         network_data = get_network_data()
@@ -506,26 +594,21 @@ def main():
 
                     # Clean up bad cached entries
                     for idx, prev_result in enumerate(speedtest_cache):
-                        if 'dl_throughput' in prev_result and prev_result['dl_throughput'].isdigit() and int(prev_result['dl_throughput']) > 0:
+                        if prev_result['dl_throughput'].isdigit() and int(prev_result['dl_throughput']) > 0:
                             # debug_msg("good entry")
                             # debug_msg(prev_result['dl_throughput'])
                             pass
                         else:
-                            if 'dl_throughput' not in prev_result:
-                                debug_msg("No dl_throughput entry!")
-                            else:
-                                debug_msg("Bad dl_throughput entry: ")
-                                debug_msg(prev_result['dl_throughput'])
+                            debug_msg("Bad dl_throughput entry: ")
+                            debug_msg(prev_result['dl_throughput'])
                             del speedtest_cache[idx]
 
                     result = speedtest_cache
 
                 # Write speedtest results to cache file
-                try:
-                    plistlib.writePlist(result, output_plist)
-                except:
-                    with open(output_plist, 'wb') as fp:
-                        plistlib.dump(result, fp, fmt=plistlib.FMT_XML)
+
+                with open(output_plist, 'wb') as fp:
+                    plistlib.dump(result, fp, fmt=plistlib.FMT_XML)
 
     else:
         debug_msg("First speedtest entry")
@@ -545,11 +628,9 @@ def main():
             result = speedtest_cache
 
             # Write speedtest results to cache file
-            try:
-                plistlib.writePlist(result, output_plist)
-            except:
-                with open(output_plist, 'wb') as fp:
-                    plistlib.dump(result, fp, fmt=plistlib.FMT_XML)
+
+            with open(output_plist, 'wb') as fp:
+                plistlib.dump(result, fp, fmt=plistlib.FMT_XML)
         else:
             debug_msg("Network too slow")
 

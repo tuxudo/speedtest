@@ -53,41 +53,47 @@ class Speedtest_model extends \Model
      **/
     public function process($data)
     {
-        // If data is empty, throw error
+        // If data is empty, skip processing to preserve previous test data
         if (! $data) {
-            throw new Exception("Error Processing Speedtest Module Request: No data found", 1);
-        } else { 
-
-            // Delete previous entries
-            $this->deleteWhere('serial_number=?', $this->serial_number);
-
-            // Process incoming speedtest.plist
-            $parser = new CFPropertyList();
-            $parser->parse($data);
-            $plist = $parser->toArray();
-
-            // Process each result
-            foreach ($plist as $result) {
-
-                // Add the serial mumber to each entry
-                $result['serial_number'] = $this->serial_number;
-
-                foreach ($this->rs as $key => $value) {
-
-                    // If key does not exist in $result, null it
-                    if ( ! array_key_exists($key, $result) || $result[$key] == '' && $result[$key] != '0') {
-                        $this->rs[$key] = null;
-
-                    // Set the db fields to be the same as those in the speedtest result
-                    } else {
-                        $this->rs[$key] = $result[$key];
-                    }
-                }
-
-                // Save the data. Gotta go fast
-                $this->id = '';
-                $this->save();
-            }
+            return $this;
         }
+
+        // Process incoming speedtest.plist
+        $parser = new CFPropertyList();
+        $parser->parse($data);
+        $plist = $parser->toArray();
+
+        // If plist is empty, skip processing to preserve previous test data
+        if (empty($plist) || !is_array($plist) || count($plist) == 0) {
+            return $this;
+        }
+
+        // Delete previous entries only if we have new data to process
+        $this->deleteWhere('serial_number=?', $this->serial_number);
+
+        // Process each result
+        foreach ($plist as $result) {
+
+            // Add the serial mumber to each entry
+            $result['serial_number'] = $this->serial_number;
+
+            foreach ($this->rs as $key => $value) {
+
+                // If key does not exist in $result, null it
+                if ( ! array_key_exists($key, $result) || $result[$key] == '' && $result[$key] != '0') {
+                    $this->rs[$key] = null;
+
+                // Set the db fields to be the same as those in the speedtest result
+                } else {
+                    $this->rs[$key] = $result[$key];
+                }
+            }
+
+            // Save the data. Gotta go fast
+            $this->id = '';
+            $this->save();
+        }
+        
+        return $this;
     }
 }

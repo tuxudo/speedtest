@@ -1,4 +1,4 @@
-i18n_title: speedtest.report
+i18n_title: speedtest.speedtest
 js_link: module/speedtest/js/speedtest
 not_null_column: speedtest.dl_throughput
 table:

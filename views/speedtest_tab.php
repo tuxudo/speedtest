@@ -1,93 +1,108 @@
 <div id="speedtest-tab"></div>
-<h2 data-i18n="speedtest.speedtest"></h2>
+<h2><span data-i18n="speedtest.speedtest"></span></h2>
 <div id="speedtest-msg" data-i18n="listing.loading" class="col-lg-12 text-center"></div>
 
 <script>
 $(document).on('appReady', function(){
+    const $speedtestMsg = $('#speedtest-msg');
+    const $speedtestTab = $('#speedtest-tab');
+    const $speedtestCnt = $('#speedtest-cnt');
+
+    function escapeHtml(value) {
+        return $('<div>').text(value == null ? '' : String(value)).html();
+    }
+
     $.getJSON(appUrl + '/module/speedtest/get_tab_data/' + serialNumber, function(data){
-        if( ! data ){
-            // Change loading message to no data
-            $('#speedtest-msg').text(i18n.t('no_data'));
+        if (!data?.length) {
+            $speedtestMsg.text(i18n.t('no_data'));
+            return;
+        }
 
-        } else {
+        $speedtestMsg.text('');
 
-            // Hide loading/no data message
-            $('#speedtest-msg').text('');
+        const formatters = {
+            dl_throughput: (val) => {
+                const throughput = fileSize_bits(parseFloat(val), 2) + 'ps';
+                const rndThroughput = fileSize_bits(parseFloat(val), 0) + '⬇︎';
+                $speedtestCnt.text(throughput);
+                return {
+                    cell: `<span title="${escapeHtml(fileSize((parseFloat(val) / 8), 2) + 'ytes/s')}">${escapeHtml(throughput)}</span>`,
+                    header: rndThroughput
+                };
+            },
+            ul_throughput: (val) => {
+                const throughput = fileSize_bits(parseFloat(val), 2) + 'ps';
+                return {
+                    cell: `<span title="${escapeHtml(fileSize((parseFloat(val) / 8), 2) + 'ytes/s')}">${escapeHtml(throughput)}</span>`,
+                    header: fileSize_bits(parseFloat(val), 0) + '⬆︎'
+                };
+            },
+            end_time: (val) => {
+                const date = new Date(val * 1000);
+                return {
+                    cell: `<span title="${escapeHtml(moment(date).fromNow())}">${escapeHtml(moment(date).format('llll'))}</span>`,
+                    header: moment(date).format('llll')
+                };
+            },
+            lat: (val, d) => {
+                const lat = String(val);
+                const lon = String(d.lon);
+                const href = 'https://www.google.com/maps/place/' +
+                    encodeURIComponent(lat) + ',' + encodeURIComponent(lon);
+                return {
+                    cell: `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lat)}, ${escapeHtml(lon)}</a>`,
+                    header: ''
+                };
+            }
+        };
 
-            $.each(data, function(i,d){
-                // Generate rows from data
-                var rows = ''
-                var table_header_name = ''
-                for (var prop in d){
-                    // Do nothing for empty values to blank them
-                    if ((d[prop] == '' || d[prop] == null) && d[prop] !== 0){
-                        rows = rows
+        data.forEach(d => {
+            let rows = '';
+            let tableHeaderName = '';
 
-                    // Format bits per second
-                    } else if(prop == "dl_throughput"){
-                        dl_throughput = fileSize_bits(parseFloat(d[prop]), 2)+'ps'
-                        rows = rows + '<tr><th>'+i18n.t('speedtest.'+prop)+'</th><td><span title="'+ fileSize(( parseFloat(d[prop])/ 8), 2) + 'ytes/s' + '" </span>' + dl_throughput + '</td></tr>';
-                        // Update the tab badge count
-                        $('#speedtest-cnt').text(dl_throughput);
-                        table_header_name = table_header_name + dl_throughput + " - "
+            for (const [prop, value] of Object.entries(d)) {
+                if ((!value && value !== 0) || prop === 'lon') continue;
 
-                    // Format bits per second
-                    } else if(prop == "ul_throughput"){
-                        rows = rows + '<tr><th>'+i18n.t('speedtest.'+prop)+'</th><td><span title="'+ fileSize(( parseFloat(d[prop])/ 8), 2) + 'ytes/s' + '" </span>' + fileSize_bits(parseFloat(d[prop]), 2) + 'ps</td></tr>';
+                let cellContent = '';
+                let headerContent = '';
 
-                    // Format bytes
-                    } else if(prop == "dl_bytes_transferred" || prop == "ul_bytes_transferred"){
-                        rows = rows + '<tr><th>'+i18n.t('speedtest.'+prop)+'</th><td>' + fileSize(parseFloat(d[prop]), 2)+'</td></tr>';
-
-                    // Format yes
-                    } else if(prop == "latest" && (d[prop] == 1 || d[prop] == "1")){
-                        rows = rows + '<tr><th>'+i18n.t('speedtest.'+prop)+'</th><td>' + i18n.t('yes') + '</td></tr>';
-
-                    // Format base_rtt
-                    } else if(prop == "base_rtt"){
-                        rows = rows + '<tr><th>'+i18n.t('speedtest.'+prop)+'</th><td>' + d[prop] + '</td></tr>';
-
-                    // Format ipv4ip and external_ip_isp for table header
-                    } else if(prop == "ipv4ip" || prop == "external_ip_isp"){
-                        rows = rows + '<tr><th>'+i18n.t('speedtest.'+prop)+'</th><td>' + d[prop] + '</td></tr>';
-                        table_header_name = table_header_name + d[prop] + " - "
-
-                    // Format timestamps
-                    } else if(prop == "end_time"){
-                        var date = new Date(d[prop] * 1000);
-                        var date_formatted = moment(date).format('llll')
-                        rows = rows + '<tr><th>'+i18n.t('speedtest.test_time')+'</th><td><span title="'+moment(date).fromNow()+'">'+date_formatted+'</span></td></tr>';
-                        table_header_name = table_header_name + date_formatted 
-
-                    // Format lat lon coordinates to show link to Google Maps
-                    } else if(prop == "lat"){
-                        rows = rows + '<tr><th>'+i18n.t('speedtest.coordinates')+'</th><td><a href="https://www.google.com/maps/place/'+d[prop]+','+d['lon']+'" target="_blank">'+d[prop]+', '+d['lon']+'</a></td></tr>';
-
-                    } else if(prop == "lon"){
-                        rows = rows
-
-                    // Else, build out rows from test results
-                    } else {
-                        rows = rows + '<tr><th>'+i18n.t('speedtest.'+prop)+'</th><td>'+d[prop]+'</td></tr>';
-                    }
+                if (formatters[prop]) {
+                    const formatted = formatters[prop](value, d);
+                    cellContent = formatted.cell;
+                    headerContent = formatted.header;
+                } else if (prop === 'dl_bytes_transferred' || prop === 'ul_bytes_transferred') {
+                    cellContent = escapeHtml(fileSize(parseFloat(value), 2));
+                } else if (prop === 'latest' && (value == 1 || value === "1")) {
+                    cellContent = escapeHtml(i18n.t('yes'));
+                } else if (prop === 'ipv4ip' || prop === 'external_ip_isp') {
+                    cellContent = escapeHtml(value);
+                    headerContent = String(value);
+                } else {
+                    cellContent = escapeHtml(value);
                 }
 
-                // Generate table
-                $('#speedtest-tab')
-                    .append($('<h4>')
-                        .append($('<i>')
-                            .addClass('fa fa-industry'))
-                        .append(' '+table_header_name))
-                    .append($('<div style="max-width:600px;">')
-                        .append($('<table>')
-                            .addClass('table table-striped table-condensed')
-                            .append($('<tbody>')
-                                .append(rows))))
-            })
-        }
+                if (cellContent) {
+                    rows += `<tr><th>${escapeHtml(i18n.t('speedtest.' + prop))}</th><td>${cellContent}</td></tr>`;
+                }
+                if (headerContent) {
+                    tableHeaderName += headerContent + ' - ';
+                }
+            }
+
+            // Remove trailing separator
+            tableHeaderName = tableHeaderName.replace(/ - $/, '');
+
+            $speedtestTab.append(`
+                <h4><i class="fa fa-industry"></i> ${escapeHtml(tableHeaderName)}</h4>
+                <div style="max-width:600px;">
+                    <table class="table table-striped table-condensed">
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>
+            `);
+        });
     });
 });
-
 
 // Filesize formatter (uses 1000 as base)
 function fileSize_bits(size, decimals){
